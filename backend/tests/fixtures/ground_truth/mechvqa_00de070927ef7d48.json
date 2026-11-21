@@ -1,0 +1,22 @@
+{
+  "source": "MechVQA benchmark image 00de070927ef7d48daa37d24738812c5c44ac44e.png",
+  "annotation_method": "Manual transcription of the visible callouts in the source raster drawing",
+  "expected_visible_callouts": [
+    "30",
+    "81",
+    "10",
+    "115",
+    "158",
+    "268",
+    "90°",
+    "100",
+    "32",
+    "20",
+    "102",
+    "80",
+    "3-Ø10.5",
+    "2-G1/4\"",
+    "QGA63×125",
+    "540"
+  ]
+}

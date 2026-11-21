@@ -1,0 +1,36 @@
+{
+  "dataset": "MechVQA validation split",
+  "source": "https://huggingface.co/datasets/XiaofengAlg/MechVQA",
+  "license": "Apache-2.0",
+  "annotation_method": "Manual transcription from each source raster. Labels are a curated subset of critical visible dimension callouts, not exhaustive OCR-box annotations.",
+  "samples": [
+    {
+      "image": "mechvqa_val_20ce525c.png",
+      "expected_visible_callouts": ["Ø17J7", "Ø8j7", "Ø10m6", "Ø22J7", "97", "83", "58", "72", "36+0.020/0", "26+0.020/0", "40"]
+    },
+    {
+      "image": "mechvqa_val_2688d234.jpg",
+      "expected_visible_callouts": ["d₁ H7", "s H11", "80", "100", "125", "160", "B14", "V14", "35", "39", "52.5"]
+    },
+    {
+      "image": "mechvqa_val_2a93729e.png",
+      "expected_visible_callouts": ["dk max=0.938", "dk min=0.844", "d max=0.52", "d min=0.478", "k max=0.406", "k min=0.375", "L max=0.28", "L min=0.22", "0.478~0.52", "0.844~0.938", "0.22~0.28", "0.375~0.406"]
+    },
+    {
+      "image": "mechvqa_val_4fbc8cfb.png",
+      "expected_visible_callouts": ["Ø80", "Ø70", "Ø30", "□12 H10", "24", "30", "60°", "11.5", "38", "148", "25", "Ø16.5", "Ø12.5", "R25", "R17", "R13", "R5", "R7.5", "R8"]
+    },
+    {
+      "image": "mechvqa_val_876e552a.jpg",
+      "expected_visible_callouts": ["M6x1", "M8x1", "M10x1", "M12x1.5", "M14x1.5", "M16x1.5", "M20x1.5", "M24x1.5", "M30x1.5", "M42x1.5", "R1/8", "R1/4"]
+    },
+    {
+      "image": "mechvqa_val_e6bc9f27.png",
+      "expected_visible_callouts": ["275±0.1", "85±0.07", "64±0.12", "Ø46H7", "Ø64", "Ø75H7", "Ø90", "Ø15H9", "2xØ5", "2xØ4", "10x90°", "90°", "30°", "45", "40", "38", "32", "24"]
+    },
+    {
+      "image": "mechvqa_val_f100337a.png",
+      "expected_visible_callouts": ["15", "10", "45", "30", "20", "50"]
+    }
+  ]
+}

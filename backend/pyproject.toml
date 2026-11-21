@@ -1,0 +1,31 @@
+[project]
+name = "engineering-drawing-analysis-backend"
+version = "0.1.0"
+description = "Module 1 backend for an engineering drawing analysis platform."
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi==0.115.6",
+  "uvicorn[standard]==0.34.0",
+  "python-multipart==0.0.20",
+  "SQLAlchemy==2.0.36",
+  "pydantic==2.10.4",
+  "pillow==11.0.0",
+  "pypdfium2==4.30.0",
+  "numpy==2.2.6",
+  "opencv-python-headless==4.10.0.84",
+  "rapidocr==3.10.0",
+  "onnxruntime==1.31.0"
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==8.3.4",
+  "httpx==0.28.1"
+]
+desktop = [
+  "pyinstaller==6.13.0"
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
