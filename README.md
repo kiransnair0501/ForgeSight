@@ -1,6 +1,38 @@
 # Engineering Drawing Analysis Platform
 
+ForgeSight is a local-first engineering drawing review assistant. It accepts PDF and image drawings, preprocesses them, extracts OCR candidates, uses drawing-space layout to improve matching, and gives a reviewer an auditable surface for accepting, rejecting, or correcting results.
+
 Implemented slices are **Module 1: Document Upload**, **Module 2: Image Processing**, and **Module 3: OCR and drawing-space features**.
+
+## Project At A Glance
+
+| Area | Current implementation |
+| --- | --- |
+| Product workflow | Upload, preprocess, analyze, inspect overlays, review candidates |
+| Backend | FastAPI, SQLAlchemy, OpenCV, OCR pipeline, local file storage |
+| Frontend | React, TypeScript, Vite, Fluent-style responsive workspace |
+| Distribution | Windows desktop executable that runs the local backend and frontend together |
+| Evaluation | Public engineering-drawing fixtures, curated labels, OCR and layout-recovery metrics |
+
+## Review Workflow
+
+The main review surface combines the drawing canvas, candidate overlays, candidate categories, confidence scores, and OCR corrections in one view.
+
+![ForgeSight desktop review workspace](docs/screenshots/forge-sight-review-desktop.png)
+
+The responsive layout also works on smaller screens, although desktop-sized displays are recommended for dense technical drawings.
+
+![ForgeSight responsive review workspace](docs/screenshots/forge-sight-review-mobile.png)
+
+## Measured Results And Limits
+
+The latest local v5 replay against the checked-in public fixtures achieved **82/89 exact OCR matches (92.1%)**. Layout-aware recovery added **2 expected tokens**, reaching **84/89 recovered tokens (94.4%)** on this small fixture set.
+
+These figures are recall measurements, not a claim of 100% accuracy. The system still produces false positives from title blocks, notes, short numeric labels, and visually similar empty regions. Complex multi-view drawings can also miss small or rotated callouts. ForgeSight therefore presents candidates for human review rather than certifying dimensions or reconstructing CAD geometry.
+
+![ForgeSight false-positive review context](docs/screenshots/forge-sight-false-positive-context.png)
+
+Read the complete [accuracy findings and visual evidence](docs/accuracy-findings.md), including known issues, verification results, and next evaluation steps.
 
 ## Module 1 Design
 
