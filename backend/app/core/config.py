@@ -9,6 +9,17 @@ from pathlib import Path
 DEFAULT_ALLOWED_EXTENSIONS = ("pdf", "png", "jpg", "jpeg", "tif", "tiff")
 
 
+def desktop_compute_threads() -> int | None:
+    value = os.getenv("FORGESIGHT_COMPUTE_THREADS")
+    if value is None:
+        return None
+    try:
+        requested = int(value)
+    except ValueError:
+        requested = 2
+    return max(1, min(requested, os.cpu_count() or 1))
+
+
 def _csv_tuple(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
     if not value:
         return default

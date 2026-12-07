@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from app.core.config import Settings
@@ -27,7 +28,9 @@ class DrawingPreprocessingService:
         self._page_loader = page_loader
         self._preprocessor = preprocessor
 
-    def preprocess(self, drawing_id: str) -> list[DrawingPreprocessingArtifact]:
+    def preprocess(
+        self, drawing_id: str, *, checkpoint: Callable[[], None] | None = None
+    ) -> list[DrawingPreprocessingArtifact]:
         drawing = self._drawing_repository.get(drawing_id)
         if drawing is None:
             raise DrawingNotFoundError("Drawing not found.")
@@ -40,6 +43,8 @@ class DrawingPreprocessingService:
         artifacts: list[DrawingPreprocessingArtifact] = []
         try:
             for page in self._page_loader.load_pages(drawing):
+                if checkpoint:
+                    checkpoint()
                 result = self._preprocessor.process(page.image)
                 output_path = output_dir / f"page_{page.page_number:03d}.png"
                 ocr_path = output_path.with_name(f"{output_path.stem}-ocr.png")
@@ -62,6 +67,8 @@ class DrawingPreprocessingService:
                         processed_image_path=str(output_path),
                     )
                 )
+                if checkpoint:
+                    checkpoint()
             if not artifacts:
                 raise PreprocessingError("Drawing contains no pages to preprocess.")
             committed_artifacts = self._preprocessing_repository.replace_for_drawing(

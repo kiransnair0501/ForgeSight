@@ -59,6 +59,7 @@ export interface DimensionCandidate {
   unit: string | null;
   confidence: number;
   polygon: [number, number][];
+  component_ocr_ids?: string[] | null;
 }
 
 export interface GeometryPrimitive {
@@ -87,4 +88,15 @@ export interface DrawingAnalysis {
   drawing_id: string;
   page_count: number;
   pages: AnalysisPage[];
+}
+
+export interface AnalysisJob {
+  id: string;
+  drawing_id: string;
+  filename: string;
+  phase: "preparing" | "analyzing" | "saving" | "completed" | "cancelled" | "failed";
+  pages_completed: number;
+  pages_total: number | null;
+  cancel_requested: boolean;
+  error: string | null;
 }

@@ -29,3 +29,13 @@ class AnalysisRepository:
             .order_by(DrawingAnalysisResult.page_number.asc())
         )
         return list(self._db.scalars(statement).all())
+
+    def has_review(self, drawing_id: str) -> bool:
+        blocks_by_page = self._db.scalars(
+            select(DrawingAnalysisResult.ocr_blocks).where(DrawingAnalysisResult.drawing_id == drawing_id)
+        )
+        return any(
+            block.get("review_status", "pending") != "pending" or block.get("source") == "manual"
+            for blocks in blocks_by_page
+            for block in blocks
+        )

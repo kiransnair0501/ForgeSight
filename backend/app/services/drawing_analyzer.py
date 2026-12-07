@@ -10,18 +10,39 @@ import cv2
 import numpy as np
 from rapidocr import RapidOCR
 
+from app.core.config import desktop_compute_threads
+from app.services.tolerance_layout import stacked_tolerances
 
-ANALYSIS_VERSION = "rapidocr-3.10-clahe-binary-opencv-primitives-v4"
+
+ANALYSIS_VERSION = "rapidocr-3.10-clahe-binary-opencv-primitives-v5"
 _engine: RapidOCR | None = None
 _engine_lock = threading.Lock()
 
-_DIAMETER = re.compile(r"(?P<prefix>\d+\s*[-x×]\s*)?(?:Ø|⌀|ø|φ|Φ)\s*(?P<value>\d+(?:[.,]\d+)?)", re.I)
-_RADIUS = re.compile(r"(?<![A-Za-z0-9])R\s*(?P<value>\d+(?:[.,]\d+)?)", re.I)
-_ANGLE = re.compile(r"(?P<value>\d+(?:[.,]\d+)?)\s*(?:°|º|deg)", re.I)
-_THREAD = re.compile(r"\bM\s*\d+(?:[.,]\d+)?(?:\s*[x×]\s*\d+(?:[.,]\d+)?)?\b", re.I)
-_SQUARE = re.compile(r"□\s*\d+(?:[.,]\d+)?(?:\s*[A-Za-z]+\s*\d+)?", re.I)
-_HOLES = re.compile(r"(?P<count>\d+)\s*[-x×]\s*(?:HOLES?\s*)?(?P<rest>(?:Ø|⌀|ø|φ|Φ)\s*\d+(?:[.,]\d+)?)", re.I)
-_LINEAR = re.compile(r"(?<![A-Za-z])(?P<value>\d+(?:[.,]\d+)?)(?:\s*(?:±|\+/-)\s*\d+(?:[.,]\d+)?)?(?:\s*(?:mm|cm|in|inch))?\b", re.I)
+_DECIMAL = r"(?:\d+(?:[.,]\d+)?|[.,]\d+)"
+_SIZE = rf"(?:\d+\s+\d+/\d+|\d+\s*/\s*\d+|{_DECIMAL})"
+_COUNT = r"(?:\d+\s*[xX-]\s*)"
+_UNIT = r'(?:mm|cm|in(?:ch(?:es)?)?|")'
+_TOLERANCE = rf"(?:\s*(?:±|\+/-)\s*{_DECIMAL}|\s*[+-]\s*{_DECIMAL}\s*/\s*(?:[+-]\s*{_DECIMAL}|0(?:[.,]0+)?))"
+_FIT = r"(?:\s*[A-Za-z]{1,2}\s*\d{1,2})"
+_DIMENSION = rf"{_SIZE}(?:{_TOLERANCE}|{_FIT})?(?:\s*{_UNIT})?"
+_SUFFIX = r"(?:\s+(?:TYP|REF|THRU(?:\s+ALL)?|MAX|MIN)\.?)?"
+_SIMPLE_NUMBER = re.compile(_SIZE)
+_BARE_FIT = re.compile(rf"{_DECIMAL}{_FIT}")
+_CALL_OUTS = tuple((kind, re.compile(pattern + _SUFFIX, re.I)) for kind, pattern in (
+    ("hole_callout", rf"{_COUNT}(?:HOLES?\s*)?Ø\s*{_DIMENSION}"),
+    ("diameter", rf"Ø\s*{_DIMENSION}"),
+    ("radius", rf"R\s*{_DIMENSION}"),
+    ("angle", rf"{_COUNT}?{_DECIMAL}(?:{_TOLERANCE})?\s*(?:°|deg)"),
+    ("thread", rf"{_COUNT}?M\s*{_DECIMAL}(?:\s*x\s*{_DECIMAL})?(?:\s*-\s*\d[A-Za-z])?"),
+    ("square", rf"□\s*{_DIMENSION}"),
+    ("linear", rf"{_SIZE}\s*(?:~|–|to)\s*{_SIZE}(?:\s*{_UNIT})?"),
+    ("linear", rf"[A-Za-z][A-Za-z0-9_]{{0,7}}\s+(?:min|max)\s*=\s*{_DIMENSION}"),
+    ("linear", _DIMENSION),
+))
+_DIMENSION_SYMBOLS = str.maketrans({
+    "\u2300": "\u00d8", "\u00f8": "\u00d8", "\u03c6": "\u00d8", "\u03a6": "\u00d8",
+    "\u00d7": "x", "\u2212": "-", "\u2044": "/", "\u2033": '"',
+})
 
 
 def _get_engine() -> RapidOCR:
@@ -29,7 +50,12 @@ def _get_engine() -> RapidOCR:
     if _engine is None:
         with _engine_lock:
             if _engine is None:
-                _engine = RapidOCR()
+                threads = desktop_compute_threads()
+                params = {
+                    "EngineConfig.onnxruntime.intra_op_num_threads": threads,
+                    "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+                } if threads is not None else None
+                _engine = RapidOCR(params=params)
     return _engine
 
 
@@ -48,8 +74,8 @@ def _overlap_ratio(first: list[list[float]], second: list[list[float]]) -> float
 
 
 def _ocr_text_key(text: str) -> str:
-    value = unicodedata.normalize("NFKC", text).lower()
-    value = value.translate(str.maketrans({"φ": "ø", "Φ": "ø", "⌀": "ø", "Ø": "ø", "×": "x", "−": "-"}))
+    value = unicodedata.normalize("NFKC", text).translate(_DIMENSION_SYMBOLS)
+    value = re.sub(r"(?<=\d)\s*X\s*(?=[\dØM])", "x", value)
     value = re.sub(r"(?<=\d),(?=\d)", ".", value)
     return re.sub(r"\s+", "", value)
 
@@ -57,17 +83,79 @@ def _ocr_text_key(text: str) -> str:
 def _deduplicate_ocr_observations(observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     observations.sort(key=lambda item: item["confidence"], reverse=True)
     unique: list[dict[str, Any]] = []
+    by_text: dict[str, list[dict[str, Any]]] = {}
     for item in observations:
         if not item["text"] or not item["polygon"]:
             continue
-        if any(
-            _ocr_text_key(item["text"]) == _ocr_text_key(previous["text"])
-            and _overlap_ratio(item["polygon"], previous["polygon"]) >= 0.42
-            for previous in unique
-        ):
+        same_text = by_text.setdefault(_ocr_text_key(item["text"]), [])
+        if any(_overlap_ratio(item["polygon"], previous["polygon"]) >= 0.42 for previous in same_text):
             continue
+        same_text.append(item)
         unique.append(item)
     return unique
+
+
+def _fit_crop(image: np.ndarray, polygon: list[list[float]], padding: float) -> np.ndarray | None:
+    corners = np.asarray(polygon, dtype=np.float32)
+    if corners.shape != (4, 2):
+        return None
+    if np.linalg.norm(corners[1] - corners[0]) < np.linalg.norm(corners[2] - corners[1]):
+        corners = np.roll(corners, 1, axis=0)
+    if corners[1, 0] - corners[0, 0] < -5:
+        corners = np.roll(corners, 2, axis=0)
+    width, height = (round(float(np.linalg.norm(corners[index] - corners[0]))) for index in (1, 3))
+    if not (10 <= height <= 250 and height <= width <= 800):
+        return None
+    x, y = padding * height, padding * height * 0.18
+    destination = np.float32([[x, y], [x + width, y], [x + width, y + height], [x, y + height]])
+    matrix = cv2.getPerspectiveTransform(corners, destination)
+    view = cv2.warpPerspective(image, matrix, (round(width + 2 * x), round(height + 2 * y)), borderValue=255)
+    view = cv2.copyMakeBorder(view, 2, 2, 3, 3, cv2.BORDER_CONSTANT, value=255)
+    return cv2.cvtColor(view, cv2.COLOR_GRAY2BGR)
+
+
+def _reread_bare_fits(
+    engine: RapidOCR, binary: np.ndarray, observations: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    targets = [
+        (item, _ocr_text_key(item["text"]))
+        for item in observations
+        if item["confidence"] >= 0.85 and _BARE_FIT.fullmatch(item["text"])
+    ]
+    if not targets:
+        return []
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for item in observations:
+        by_key.setdefault(_ocr_text_key(item["text"]), []).append(item)
+    alternatives = []
+    tried = 0
+    try:
+        for item, key in targets:
+            wanted = "Ø" + key
+            if any(_overlap_ratio(item["polygon"], seen["polygon"]) >= 0.42 for seen in by_key.get(wanted, ())):
+                continue
+            crop = _fit_crop(binary, item["polygon"], 0)
+            padded = _fit_crop(binary, item["polygon"], 0.23)
+            if crop is None or padded is None:
+                continue
+            tried += 1
+            reads = []
+            for view in (crop, padded):
+                result = engine(view, use_det=False, use_cls=False)
+                if not result.txts or result.scores is None:
+                    break
+                value, score = str(result.txts[0]).strip(), float(result.scores[0])
+                if score < 0.80 or _ocr_text_key(value) != wanted:
+                    break
+                reads.append((value, score))
+            if len(reads) == 2:
+                alternatives.append({**item, "text": reads[0][0], "confidence": min(score for _, score in reads)})
+            if tried == 12:
+                break
+    finally:
+        if tried:
+            engine.update_params(use_det=True, use_cls=True)
+    return alternatives
 
 
 def _ocr_regions(image: np.ndarray, binary_image: np.ndarray | None = None) -> list[dict[str, Any]]:
@@ -113,9 +201,11 @@ def _ocr_regions(image: np.ndarray, binary_image: np.ndarray | None = None) -> l
             if binary_gray.shape[:2] != (height, width):
                 binary_gray = cv2.resize(binary_gray, (width, height), interpolation=cv2.INTER_AREA)
             scale = min(1.6, max(1.0, 2400 / max(binary_gray.shape[:2])))
-            if scale > 1.0:
-                binary_gray = cv2.resize(binary_gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-            result = engine(binary_gray)
+            binary_view = (
+                cv2.resize(binary_gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+                if scale > 1.0 else binary_gray
+            )
+            result = engine(binary_view)
             texts = result.txts if result.txts is not None else ()
             boxes = result.boxes if result.boxes is not None else ()
             scores = result.scores if result.scores is not None else ()
@@ -123,45 +213,61 @@ def _ocr_regions(image: np.ndarray, binary_image: np.ndarray | None = None) -> l
                 polygon = [[round(float(px) / scale, 2), round(float(py) / scale, 2)] for px, py in box]
                 observations.append({"text": str(text).strip(), "confidence": float(score), "polygon": polygon})
 
-    unique = _deduplicate_ocr_observations(observations)
+        unique = _deduplicate_ocr_observations(observations)
+        if binary_image is not None:
+            unique.extend(_reread_bare_fits(engine, binary_gray, unique))
     unique.sort(key=lambda item: (_bounds(item["polygon"])[1], _bounds(item["polygon"])[0]))
-    return [dict(id=f"ocr-{index + 1}", **item) for index, item in enumerate(unique[:600])]
+    return [dict(id=f"ocr-{index + 1}", **item) for index, item in enumerate(unique)]
 
 
 def _dimension_candidates(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
+    readings = []
     for block in blocks:
         if block.get("review_status") == "rejected":
             continue
-        raw = (
-            block.get("reviewed_text")
-            if block.get("review_status") == "corrected"
-            else block["text"]
-        ).strip()
-        compact = raw.replace("⌀", "Ø").replace("ø", "Ø").replace("φ", "Ø").replace("Φ", "Ø")
-        matches: list[tuple[str, str]] = []
-        if match := _SQUARE.search(compact):
-            matches.append(("square", match.group(0)))
-        elif match := _HOLES.search(compact):
-            matches.append(("hole_callout", match.group(0)))
-        elif match := _DIAMETER.search(compact):
-            matches.append(("diameter", match.group(0)))
-        elif match := _RADIUS.search(compact):
-            matches.append(("radius", match.group(0)))
-        elif match := _ANGLE.search(compact):
-            matches.append(("angle", match.group(0)))
-        elif match := _THREAD.search(compact):
-            matches.append(("thread", match.group(0)))
-        else:
-            for match in _LINEAR.finditer(compact):
-                kind = "linear" if re.search(r"±|\+/-|mm|cm|inch", compact, re.I) else "numeric_callout"
-                matches.append((kind, match.group(0)))
-        for index, (kind, value) in enumerate(matches):
+        raw = block["text"]
+        if block.get("review_status") == "corrected":
+            raw = block.get("reviewed_text") or raw
+        raw = raw.strip()
+        value = unicodedata.normalize("NFKC", raw.replace("\u00ba", "\u00b0")).translate(_DIMENSION_SYMBOLS)
+        readings.append((block, value))
+        text = value[1:-1].strip() if value.startswith("(") and value.endswith(")") else value
+        # Match the entire block so drawing IDs, standards and notes cannot emit stray numbers.
+        for kind, pattern in _CALL_OUTS:
+            if not pattern.fullmatch(text):
+                continue
+            if kind == "linear" and _SIMPLE_NUMBER.fullmatch(text):
+                kind = "numeric_callout"
             candidates.append({
-                "id": f"{block['id']}-dim-{index + 1}", "raw_text": raw, "kind": kind,
-                "value": value.strip(), "unit": None, "confidence": block["confidence"],
+                "id": f"{block['id']}-dim-1", "raw_text": raw, "kind": kind,
+                "value": value, "unit": None, "confidence": block["confidence"],
                 "polygon": block["polygon"],
             })
+            break
+    replacements = {}
+    absorbed = set()
+    for base, upper, lower in stacked_tolerances(readings):
+        parts = [base, upper, lower]
+        ids = [part.block["id"] for part in parts]
+        x1, y1, x2, y2 = _bounds([point for part in parts for point in part.block["polygon"]])
+        upper_value = re.sub(r"\s+", "", upper.text)
+        lower_value = re.sub(r"\s+", "", lower.text)
+        replacements[ids[0]] = {
+            "id": f"{ids[0]}-dim-1", "kind": "linear",
+            "raw_text": " | ".join(part.text for part in parts),
+            "value": f"{base.text}{upper_value}/{lower_value}", "unit": None,
+            "confidence": min(part.block["confidence"] for part in parts),
+            "polygon": [[x1, y1], [x2, y1], [x2, y2], [x1, y2]],
+            "component_ocr_ids": ids,
+        }
+        absorbed.update(ids[1:])
+    if replacements:
+        candidates = [
+            replacements.get(candidate["id"].removesuffix("-dim-1"), candidate)
+            for candidate in candidates
+            if candidate["id"].removesuffix("-dim-1") not in absorbed
+        ]
     return candidates
 
 

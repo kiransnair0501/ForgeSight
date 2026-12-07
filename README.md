@@ -77,7 +77,7 @@ Run the public full-page accuracy benchmark with the backend virtual environment
 backend\.venv\Scripts\python.exe -X utf8 backend\scripts\evaluate_public_drawings.py
 ```
 
-It analyzes seven public engineering drawings through the production API path using temporary storage and writes exact recall for manually curated dimension labels to `reports/public-mechvqa-accuracy.json`. Fixture provenance, license, and label scope are recorded in `test-fixtures/public-engineering-drawings`.
+It analyzes seven public engineering drawings through the production API path using temporary storage and writes OCR recall and layout recovery for curated labels to `artifacts/benchmarks/public-mechvqa-current.json`. Fixture provenance, license, and label scope are recorded in `test-fixtures/public-engineering-drawings`.
 
 ## Next Improvements
 
@@ -85,9 +85,8 @@ It analyzes seven public engineering drawings through the production API path us
 - Store files in S3-compatible object storage for production.
 - Add resumable uploads for very large drawing packages.
 - Build a broader human-reviewed OCR/dimension ground-truth set and report confidence intervals.
-- Replace synchronous multi-page analysis with background jobs and progress reporting.
 - Add dimension association, scale calibration, geometric constraints, and CAD export only after labeled evaluation.
 
 ## Module 2
 
-The OpenCV preprocessing pipeline is documented in [docs/module-02-image-processing.md](docs/module-02-image-processing.md). OCR, dimension candidates, geometry primitives, persistence, UI overlays, and the current accuracy boundary are documented in [docs/module-03-drawing-analysis.md](docs/module-03-drawing-analysis.md).
+The OpenCV preprocessing pipeline is documented in [docs/module-02-image-processing.md](docs/module-02-image-processing.md). OCR, dimension candidates, geometry primitives, persistence, UI overlays, and the current accuracy boundary are documented in [docs/module-03-drawing-analysis.md](docs/module-03-drawing-analysis.md). See the [accuracy findings and visual evidence](docs/accuracy-findings.md) for the latest measured results and known false-positive cases.

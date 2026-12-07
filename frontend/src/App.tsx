@@ -10,18 +10,23 @@ import {
   Eye,
   FileImage,
   FileText,
+  FolderOpen,
+  HardDrive,
   LoaderCircle,
   Ruler,
   Search,
   ScanLine,
   Shapes,
+  Square,
   TextSearch,
   RefreshCw,
-  UploadCloud,
   X
 } from "lucide-react";
-import { addManualOCRBlock, analyzeDrawing, assetUrl, getDrawingAnalysis, listDrawings, reviewOCRBlock, uploadDrawing } from "./lib/api";
-import type { AnalysisPage, Drawing, DrawingAnalysis, OCRReviewStatus } from "./types/drawing";
+import {
+  addManualOCRBlock, assetUrl, getAnalysisJob, getDrawingAnalysis, listDrawings,
+  reviewOCRBlock, startAnalysisJob, stopAnalysisJob, uploadDrawing
+} from "./lib/api";
+import type { AnalysisJob, AnalysisPage, Drawing, DrawingAnalysis, OCRReviewStatus } from "./types/drawing";
 
 type UploadState = {
   id: string;
@@ -32,6 +37,11 @@ type UploadState = {
 };
 
 const ACCEPTED_TYPES = ".pdf,.png,.jpg,.jpeg,.tif,.tiff";
+const ANALYSIS_JOB_KEY = ["analysis-job"] as const;
+
+function isActiveJob(job?: AnalysisJob | null) {
+  return job?.phase === "preparing" || job?.phase === "analyzing" || job?.phase === "saving";
+}
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) {
@@ -61,7 +71,9 @@ export default function App() {
     () => new URLSearchParams(window.location.search).get("drawing")
   );
   const [manualSaveVersion, setManualSaveVersion] = useState(0);
+  const [dismissedJob, setDismissedJob] = useState<string>();
   const inputRef = useRef<HTMLInputElement>(null);
+  const lastCompletedJob = useRef<string>();
   const queryClient = useQueryClient();
 
   const drawingsQuery = useQuery({
@@ -108,14 +120,35 @@ export default function App() {
     }
   });
 
-  const analysisMutation = useMutation({
-    mutationFn: analyzeDrawing,
-    onSuccess: (result) => {
-      setSelectedDrawingId(result.drawing_id);
-      void queryClient.invalidateQueries({ queryKey: ["drawing-analysis", result.drawing_id] });
-      void queryClient.invalidateQueries({ queryKey: ["drawings"] });
-    }
+  const jobQuery = useQuery({
+    queryKey: ANALYSIS_JOB_KEY,
+    queryFn: ({ signal }) => getAnalysisJob(signal),
+    refetchInterval: (query) => isActiveJob(query.state.data) ? 800 : 3000
   });
+  async function cacheJob(job: AnalysisJob) {
+    await queryClient.cancelQueries({ queryKey: ANALYSIS_JOB_KEY });
+    queryClient.setQueryData(ANALYSIS_JOB_KEY, job);
+    void queryClient.invalidateQueries({ queryKey: ANALYSIS_JOB_KEY });
+  }
+  const analysisMutation = useMutation({
+    mutationFn: startAnalysisJob,
+    onSuccess: cacheJob
+  });
+  const stopMutation = useMutation({
+    mutationFn: stopAnalysisJob,
+    onSuccess: cacheJob,
+    onError: () => { void queryClient.invalidateQueries({ queryKey: ANALYSIS_JOB_KEY }); }
+  });
+  const job = jobQuery.data;
+  const workId = analysisMutation.isPending ? analysisMutation.variables.drawingId
+    : isActiveJob(job) ? job?.drawing_id : undefined;
+
+  useEffect(() => {
+    if (job?.phase !== "completed" || lastCompletedJob.current === job.id) return;
+    lastCompletedJob.current = job.id;
+    void queryClient.invalidateQueries({ queryKey: ["drawing-analysis", job.drawing_id] });
+    void queryClient.invalidateQueries({ queryKey: ["drawings"] });
+  }, [job, queryClient]);
   const reviewMutation = useMutation({
     mutationFn: reviewOCRBlock,
     onSuccess: (result) => {
@@ -146,7 +179,6 @@ export default function App() {
     const drawings = drawingsQuery.data ?? [];
     const imageCount = drawings.filter((drawing) => drawing.file_extension !== "pdf").length;
     return {
-      total: drawings.length,
       pdfs: drawings.length - imageCount,
       images: imageCount
     };
@@ -176,58 +208,82 @@ export default function App() {
   }
 
   function removeFinished() {
-    setQueue((items) => items.filter((item) => item.status === "uploading"));
+    setQueue((items) => items.filter((item) => item.status === "uploading" || item.status === "queued"));
+  }
+
+  function analyze(drawing: Drawing) {
+    if (workId) return;
+    if (drawing.has_analysis && !window.confirm("Run analysis again? A successful run will replace saved results, including any manual reviews.")) {
+      return;
+    }
+    stopMutation.reset();
+    setSelectedDrawingId(drawing.id);
+    analysisMutation.mutate({ drawingId: drawing.id, replaceReviewed: drawing.has_analysis });
   }
 
   return (
-    <main className="min-h-screen bg-[#f3f5f7] text-ink">
-      <div className="mx-auto min-h-screen w-full max-w-[1480px]">
-        <header className="flex items-center justify-between gap-4 px-4 py-4 sm:px-7 lg:px-9">
+    <main className="min-h-screen bg-panel text-ink">
+      <header className="border-b border-line bg-[#eef2f6]">
+        <div className="mx-auto flex min-h-14 w-full max-w-[1480px] items-center justify-between gap-3 px-4 sm:px-7 lg:px-9">
           <div className="flex min-w-0 items-center gap-3">
-            <ScanLine size={21} strokeWidth={1.7} className="shrink-0 text-slate-700" />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-500">ForgeSight</p>
-              <h1 className="truncate text-xl font-semibold">Drawing workspace</h1>
-            </div>
+            <ScanLine size={20} strokeWidth={1.8} className="shrink-0 text-accent" aria-hidden />
+            <h1 className="truncate text-base font-semibold">ForgeSight</h1>
+            <span className="hidden border-l border-[#c8d0d8] pl-3 text-xs text-slate-600 sm:inline">Drawing workspace</span>
           </div>
-          <button type="button" onClick={() => void drawingsQuery.refetch()} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line bg-white text-slate-600 transition hover:border-slate-400 hover:text-ink" title="Refresh drawings" aria-label="Refresh drawings">
-            <RefreshCw size={16} />
-          </button>
-        </header>
-
-        <div className="space-y-6 px-4 pb-10 sm:px-7 lg:px-9">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-slate-600"><HardDrive size={14} aria-hidden /> On this device</span>
+        </div>
+      </header>
+      <div className="mx-auto w-full max-w-[1480px]">
+        <div className="space-y-5 px-4 pb-10 pt-4 sm:px-7 lg:px-9">
           <section
-            onDragOver={(event) => { event.preventDefault(); setIsDragging(true); }}
-            onDragLeave={() => setIsDragging(false)}
+            aria-label="Drawing commands"
+            onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setIsDragging(true); } }}
+            onDragLeave={(event) => {
+              if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setIsDragging(false);
+            }}
             onDrop={(event) => { event.preventDefault(); setIsDragging(false); enqueue(event.dataTransfer.files); }}
-            className={`flex flex-col items-start justify-between gap-3 rounded-md border px-4 py-3 sm:flex-row sm:items-center ${isDragging ? "border-slate-700 bg-white" : "border-dashed border-[#b9c0c8] bg-[#eef1f4]"}`}
+            className={`flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-y px-2.5 py-2 sm:px-3 ${isDragging ? "border-accent bg-[#eaf3ff]" : "border-line bg-white"}`}
           >
-            <div className="flex min-w-0 items-center gap-3">
-              <UploadCloud size={19} className="shrink-0 text-slate-600" />
-              <div className="min-w-0">
-                <p className="text-sm font-medium">Drop drawings to add them</p>
-                <p className="mt-0.5 text-xs text-slate-500">PDF, PNG, JPG, TIFF · up to 100 MB each</p>
-              </div>
-            </div>
-            <div className="flex w-full shrink-0 items-center gap-3 sm:w-auto">
-              <span className="hidden text-xs tabular-nums text-slate-500 sm:inline">{stats.total} stored · {stats.pdfs} PDF · {stats.images} image</span>
-              <button type="button" onClick={() => inputRef.current?.click()} className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-[#202326] px-3 text-sm font-medium text-white transition hover:bg-[#35393d] sm:w-auto">
-                <UploadCloud size={15} /> Add drawings
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => inputRef.current?.click()} className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-accent px-3 text-sm font-medium text-white hover:bg-[#004e8c]" title="Add PDF, PNG, JPEG or TIFF drawings">
+                <FolderOpen size={16} aria-hidden /> Add drawings
+              </button>
+              <span className="mx-1 h-6 border-l border-line" aria-hidden />
+              <button type="button" onClick={() => void drawingsQuery.refetch()} className="inline-flex h-9 items-center justify-center gap-2 rounded-md px-2 text-sm text-slate-700 hover:bg-panel" title="Refresh drawings" aria-label="Refresh drawings">
+                <RefreshCw size={16} aria-hidden /><span className="hidden sm:inline">Refresh</span>
               </button>
             </div>
+            <span className="text-xs tabular-nums text-slate-600">{isDragging ? "Drop to add" : `${stats.pdfs} PDF · ${stats.images} ${stats.images === 1 ? "image" : "images"}`}</span>
             <input ref={inputRef} type="file" multiple accept={ACCEPTED_TYPES} onChange={(event) => { if (event.target.files) { enqueue(event.target.files); event.target.value = ""; } }} className="hidden" />
           </section>
 
           {queue.length > 0 && <UploadQueue items={queue} onRetry={retryUpload} onClear={removeFinished} />}
 
+          {(job && job.id !== dismissedJob || analysisMutation.isError) && (
+            <AnalysisJobStatus
+              job={job?.id !== dismissedJob ? job ?? undefined : undefined}
+              isStopping={stopMutation.isPending}
+              statusUnavailable={jobQuery.isError}
+              error={analysisMutation.error?.message ?? (stopMutation.variables === job?.id ? stopMutation.error?.message : undefined)}
+              onStop={(id) => stopMutation.mutate(id)}
+              onReview={(id) => {
+                setSelectedDrawingId(id);
+                requestAnimationFrame(() => document.getElementById("analysis-title")?.scrollIntoView({ block: "start" }));
+              }}
+              onDismiss={() => {
+                if (job) setDismissedJob(job.id);
+                analysisMutation.reset();
+              }}
+            />
+          )}
+
           <RecentDrawings
             drawings={drawingsQuery.data ?? []}
             isLoading={drawingsQuery.isLoading}
             isError={drawingsQuery.isError}
-            isAnalyzing={analysisMutation.isPending}
-            analyzingDrawingId={analysisMutation.variables}
+            analyzingDrawingId={workId}
             selectedDrawingId={selectedDrawingId}
-            onAnalyze={(drawingId) => { setSelectedDrawingId(drawingId); analysisMutation.mutate(drawingId); }}
+            onAnalyze={analyze}
             onReview={setSelectedDrawingId}
           />
 
@@ -235,10 +291,8 @@ export default function App() {
             drawingName={drawingsQuery.data?.find((drawing) => drawing.id === selectedDrawingId)?.original_filename ?? "Drawing analysis"}
             analysis={analysisQuery.data}
             isLoading={analysisQuery.isLoading}
-            isAnalyzing={analysisMutation.isPending && analysisMutation.variables === selectedDrawingId}
-            error={analysisMutation.isError && analysisMutation.variables === selectedDrawingId
-              ? analysisMutation.error.message
-              : analysisQuery.isError ? analysisQuery.error.message : undefined}
+            isAnalyzing={workId === selectedDrawingId}
+            error={analysisQuery.isError ? analysisQuery.error.message : undefined}
             savingReviewId={reviewMutation.isPending ? `${reviewMutation.variables.pageNumber}:${reviewMutation.variables.blockId}` : undefined}
             isAddingManualBlock={manualBlockMutation.isPending}
             manualAddError={manualBlockMutation.isError ? manualBlockMutation.error.message : undefined}
@@ -250,6 +304,64 @@ export default function App() {
         </div>
       </div>
     </main>
+  );
+}
+
+function AnalysisJobStatus({ job, isStopping, statusUnavailable, error, onStop, onReview, onDismiss }: {
+  job?: AnalysisJob;
+  isStopping: boolean;
+  statusUnavailable: boolean;
+  error?: string;
+  onStop: (id: string) => void;
+  onReview: (drawingId: string) => void;
+  onDismiss: () => void;
+}) {
+  const active = isActiveJob(job);
+  const phase = !job ? "Could not start analysis" : job.cancel_requested && active ? "Stopping after the current step" : {
+    preparing: "Preparing pages",
+    analyzing: `Analyzing page ${job.pages_completed + 1} of ${job.pages_total}`,
+    saving: "Saving results",
+    completed: "Analysis complete",
+    cancelled: "Analysis stopped",
+    failed: "Analysis failed"
+  }[job.phase];
+  const message = error ?? job?.error ?? (statusUnavailable && active ? "Live status unavailable. Reconnecting..." : undefined);
+
+  return (
+    <section aria-label="Analysis job" className="border-y border-line bg-white px-3 py-3 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="status" className="flex min-w-0 flex-1 items-center gap-3">
+          {active ? <LoaderCircle size={18} className="shrink-0 text-accent motion-safe:animate-spin" aria-hidden /> :
+            job?.phase === "completed" ? <CheckCircle2 size={18} className="shrink-0 text-emerald-800" aria-hidden /> :
+            job?.phase === "cancelled" ? <Square size={16} className="shrink-0 text-slate-500" aria-hidden /> :
+            <AlertTriangle size={18} className="shrink-0 text-red-700" aria-hidden />}
+          <div className="min-w-0">
+            <p className="break-words text-sm font-semibold tabular-nums">{phase}</p>
+            {job && <p className="truncate text-xs text-slate-600" title={job.filename}>{job.filename}</p>}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {job && active && job.phase !== "saving" && (
+            <button type="button" onClick={() => onStop(job.id)} disabled={isStopping || job.cancel_requested}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs font-medium hover:border-slate-500 disabled:opacity-50">
+              <Square size={13} aria-hidden /> Stop
+            </button>
+          )}
+          {job?.phase === "completed" && (
+            <button type="button" onClick={() => onReview(job.drawing_id)} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs font-medium hover:border-slate-500">
+              <Eye size={14} aria-hidden /> Review
+            </button>
+          )}
+          {!active && <button type="button" onClick={onDismiss} aria-label="Dismiss analysis status" title="Dismiss analysis status"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-line text-slate-600 hover:border-slate-500"><X size={15} /></button>}
+        </div>
+      </div>
+      {active && job?.pages_total && (
+        <progress aria-label="Pages analyzed" value={job.pages_completed} max={job.pages_total}
+          className="analysis-progress mt-2 block h-1 w-full" />
+      )}
+      {message && <p role="alert" className="mt-2 break-words text-xs text-red-700">{message}</p>}
+    </section>
   );
 }
 
@@ -300,7 +412,6 @@ function RecentDrawings({
   drawings,
   isLoading,
   isError,
-  isAnalyzing,
   analyzingDrawingId,
   selectedDrawingId,
   onAnalyze,
@@ -309,10 +420,9 @@ function RecentDrawings({
   drawings: Drawing[];
   isLoading: boolean;
   isError: boolean;
-  isAnalyzing: boolean;
   analyzingDrawingId: string | undefined;
   selectedDrawingId: string | null;
-  onAnalyze: (drawingId: string) => void;
+  onAnalyze: (drawing: Drawing) => void;
   onReview: (drawingId: string) => void;
 }) {
   const [search, setSearch] = useState("");
@@ -332,7 +442,7 @@ function RecentDrawings({
       <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-[#cfd4da] pb-3">
         <div>
           <h2 className="text-lg font-semibold">Drawings</h2>
-          <p className="mt-1 text-xs text-slate-500">{visibleDrawings.length} shown · {drawings.length} stored · {drawings.filter((drawing) => !drawing.has_analysis).length} need analysis</p>
+          <p className="mt-1 text-xs text-slate-500">{visibleDrawings.length} shown · {drawings.length} stored · {drawings.filter((drawing) => !drawing.has_analysis).length} pending</p>
         </div>
         {isError && (
           <span className="inline-flex items-center gap-1 text-sm text-red-700">
@@ -377,7 +487,11 @@ function RecentDrawings({
         </label>
         </div>
       </div>
-      <div role="list" aria-label="Stored drawings" className="divide-y divide-line border-b border-line">
+      {visibleDrawings.length > 0 && <div aria-hidden className="hidden grid-cols-[72px_minmax(0,1fr)_70px_112px_168px] gap-3 border-b border-line bg-[#edf0f2] px-3 py-2 text-xs font-medium text-slate-600 sm:grid lg:grid-cols-[72px_minmax(0,1fr)_100px_128px_168px]">
+        <span className="col-span-2">Name</span><span>Type</span><span>Analysis</span><span className="text-right">Actions</span>
+      </div>}
+      <div role="list" aria-label="Stored drawings" tabIndex={selectedDrawingId && visibleDrawings.length > 3 ? 0 : undefined}
+        className={`divide-y divide-line border-b border-line bg-white ${selectedDrawingId ? "max-h-[16rem] overflow-y-auto" : ""}`}>
         {isLoading ? (
           Array.from({ length: 4 }).map((_, index) => <div key={index} className="h-[76px] animate-pulse bg-white" />)
         ) : drawings.length === 0 ? (
@@ -388,9 +502,10 @@ function RecentDrawings({
           visibleDrawings.map((drawing) => <DrawingRow
             key={drawing.id}
             drawing={drawing}
-            isAnalyzing={isAnalyzing && analyzingDrawingId === drawing.id}
+            isAnalyzing={analyzingDrawingId === drawing.id}
+            analysisBusy={analyzingDrawingId !== undefined}
             isSelected={selectedDrawingId === drawing.id}
-            onAnalyze={() => onAnalyze(drawing.id)}
+            onAnalyze={() => onAnalyze(drawing)}
             onReview={() => onReview(drawing.id)}
           />)
         )}
@@ -402,12 +517,14 @@ function RecentDrawings({
 function DrawingRow({
   drawing,
   isAnalyzing,
+  analysisBusy,
   isSelected,
   onAnalyze,
   onReview
 }: {
   drawing: Drawing;
   isAnalyzing: boolean;
+  analysisBusy: boolean;
   isSelected: boolean;
   onAnalyze: () => void;
   onReview: () => void;
@@ -416,7 +533,7 @@ function DrawingRow({
   const downloadUrl = assetUrl(drawing.download_url);
 
   return (
-    <article role="listitem" className={`grid min-w-0 grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-3 py-3 sm:grid-cols-[72px_minmax(0,1fr)_124px_145px_auto] sm:gap-4 ${isSelected ? "bg-white" : ""}`}>
+    <article role="listitem" className={`grid min-w-0 grid-cols-[46px_minmax(0,1fr)_auto] items-center gap-3 px-2 py-2 sm:grid-cols-[72px_minmax(0,1fr)_70px_112px_168px] sm:px-3 lg:grid-cols-[72px_minmax(0,1fr)_100px_128px_168px] ${isSelected ? "bg-[#eaf3ff]" : "hover:bg-[#f7f8fa]"}`}>
       <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded border border-line bg-white">
         {thumbnailUrl ? (
           <img
@@ -429,19 +546,22 @@ function DrawingRow({
         )}
       </div>
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium">{drawing.original_filename}</p>
+        <p className="truncate text-sm font-medium" title={drawing.original_filename}>{drawing.original_filename}</p>
         <p className="mt-1 text-xs text-slate-500 sm:hidden">{drawing.file_extension.toUpperCase()} · {formatBytes(drawing.file_size_bytes)} · {formatDate(drawing.created_at)}</p>
         <p className="mt-1 hidden text-xs text-slate-500 sm:block">{formatBytes(drawing.file_size_bytes)} · Added {formatDate(drawing.created_at)}</p>
       </div>
       <span className="hidden text-xs text-slate-500 sm:block">{drawing.file_extension.toUpperCase()}</span>
-      <span className={`hidden text-xs sm:block ${drawing.has_analysis ? "text-emerald-800" : "text-slate-500"}`}>{drawing.has_analysis ? "Analyzed" : "Needs analysis"}</span>
+      <span className={`hidden items-center gap-1.5 text-xs sm:inline-flex ${isAnalyzing ? "text-accent" : drawing.has_analysis ? "text-emerald-800" : "text-slate-500"}`}>
+        {drawing.has_analysis && !isAnalyzing && <CheckCircle2 size={13} aria-hidden />}
+        {isAnalyzing ? "Analyzing" : drawing.has_analysis ? "Analyzed" : "Needs analysis"}
+      </span>
       <div className="flex items-center justify-end gap-1.5">
         <a href={downloadUrl ?? "#"} aria-label={`Open ${drawing.original_filename}`} title="Open source file" className="hidden h-9 w-9 items-center justify-center rounded-md border border-line bg-white text-slate-600 hover:border-slate-500 hover:text-ink sm:inline-flex"><Eye size={15} /></a>
-        <button type="button" onClick={drawing.has_analysis ? onReview : onAnalyze} disabled={isAnalyzing} className={`inline-flex h-9 min-w-[76px] items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition disabled:cursor-wait disabled:opacity-60 ${isSelected && drawing.has_analysis ? "bg-[#e2e5e8] text-ink" : "bg-[#202326] text-white hover:bg-[#35393d]"}`}>
+        <button type="button" onClick={drawing.has_analysis ? onReview : onAnalyze} disabled={isAnalyzing || (!drawing.has_analysis && analysisBusy)} className="inline-flex h-9 min-w-[76px] items-center justify-center gap-1.5 rounded-md border border-line bg-white px-2.5 text-xs font-medium text-accent hover:border-[#b7cee5] hover:bg-[#f5faff] disabled:opacity-60">
           {isAnalyzing ? <LoaderCircle size={14} className="animate-spin" /> : drawing.has_analysis ? <Eye size={14} /> : <ScanLine size={14} />}
           <span>{isAnalyzing ? "Working" : drawing.has_analysis ? "Review" : "Analyze"}</span>
         </button>
-        {drawing.has_analysis && <button type="button" onClick={onAnalyze} disabled={isAnalyzing} aria-label={`Re-analyze ${drawing.original_filename}`} title="Re-analyze drawing" className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-line bg-white text-slate-600 hover:border-slate-500 hover:text-ink disabled:opacity-50"><RefreshCw size={14} /></button>}
+        {drawing.has_analysis && <button type="button" onClick={onAnalyze} disabled={analysisBusy} aria-label={`Re-analyze ${drawing.original_filename}`} title="Re-analyze drawing" className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-line bg-white text-slate-600 hover:border-slate-500 hover:text-ink disabled:opacity-50"><RefreshCw size={14} /></button>}
       </div>
     </article>
   );
@@ -492,15 +612,15 @@ function AnalysisPanel({
 
   useEffect(() => setPageIndex(0), [analysis?.drawing_id]);
 
-  if (!analysis && !isLoading && !isAnalyzing && !error) return null;
+  if (isAnalyzing || (!analysis && !isLoading && !error)) return null;
   const page = analysis?.pages[pageIndex];
 
   return (
-    <section className="mt-6 overflow-hidden rounded-lg border border-line bg-white shadow-sm" aria-labelledby="analysis-title">
+    <section className="overflow-hidden rounded-lg border border-line bg-white" aria-labelledby="analysis-title">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase text-accent">Review results</p>
-          <h2 id="analysis-title" className="mt-0.5 truncate text-base font-semibold">{drawingName}</h2>
+          <h2 id="analysis-title" className="text-base font-semibold">Drawing review</h2>
+          <p className="truncate text-xs text-slate-600" title={drawingName}>{drawingName}</p>
         </div>
         <div className="flex items-center gap-2">
           {page && <span className="rounded border border-line px-2 py-1 text-[11px] font-medium text-slate-600">Scale unknown · units unverified</span>}
@@ -509,8 +629,8 @@ function AnalysisPanel({
       </div>
       {error ? (
         <div role="alert" className="m-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>
-      ) : isLoading || isAnalyzing ? (
-        <div className="flex min-h-56 items-center justify-center gap-3 text-sm text-slate-600"><LoaderCircle size={18} className="animate-spin text-accent" />{isAnalyzing ? "Analyzing pages..." : "Loading saved results..."}</div>
+      ) : isLoading ? (
+        <div className="flex min-h-24 items-center justify-center gap-3 text-sm text-slate-600"><LoaderCircle size={18} className="motion-safe:animate-spin text-accent" />Loading saved results...</div>
       ) : analysis?.pages.length === 0 ? (
         <div className="p-6"><EmptyState label="No saved analysis for this drawing" /></div>
       ) : page ? (
@@ -692,8 +812,8 @@ function AnalysisPageView({
           <button type="button" onClick={downloadJson} className="inline-flex h-8 items-center gap-2 rounded border border-line px-2.5 text-xs font-medium hover:border-accent hover:text-accent" title="Download analysis JSON"><Download size={14} />JSON</button>
         </div>
       </div>
-      <div className="grid min-w-0 xl:grid-cols-[minmax(0,1.5fr)_minmax(360px,0.85fr)]">
-        <div className="min-w-0 border-b border-line p-3 sm:p-4 xl:border-b-0 xl:border-r">
+      <div className="grid min-w-0 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.85fr)]">
+        <div className="min-w-0 border-b border-line p-3 sm:p-4 lg:border-b-0 lg:border-r">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs">
               <OverlayToggle label="Text" checked={showText} onChange={onShowText} color="#2459a8" />
@@ -733,7 +853,7 @@ function AnalysisPageView({
           {manualMode && manualSelection && !dragStart && (
             <form className="mt-3 flex flex-col gap-2 border-y border-line py-3 sm:flex-row" onSubmit={(event) => { event.preventDefault(); if (!manualText.trim() || isAddingManualBlock) return; onAddManualBlock({ pageNumber: page.page_number, text: manualText.trim(), polygon: manualSelection }); }}>
               <input autoFocus type="text" maxLength={500} value={manualText} onChange={(event) => setManualText(event.target.value)} placeholder="Enter the callout text" aria-label="Text for missed drawing callout" className="h-9 min-w-0 flex-1 rounded border border-line bg-white px-2.5 text-sm outline-none focus:border-[#2459a8]" />
-              <button type="submit" disabled={!manualText.trim() || isAddingManualBlock} className="inline-flex h-9 items-center justify-center gap-2 rounded bg-[#202326] px-3 text-xs font-medium text-white hover:bg-[#35393d] disabled:opacity-50">{isAddingManualBlock ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}Add region</button>
+              <button type="submit" disabled={!manualText.trim() || isAddingManualBlock} className="inline-flex h-9 items-center justify-center gap-2 rounded bg-accent px-3 text-xs font-medium text-white hover:bg-[#004e8c] disabled:opacity-50">{isAddingManualBlock ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}Add region</button>
               <button type="button" disabled={isAddingManualBlock} onClick={() => { setManualSelection(null); setManualText(""); }} className="h-9 rounded border border-line px-3 text-xs font-medium text-slate-600 hover:border-slate-500 disabled:opacity-50">Cancel</button>
               {manualAddError && <p role="alert" className="basis-full text-xs text-red-700">{manualAddError}</p>}
             </form>
@@ -748,7 +868,13 @@ function AnalysisPageView({
                 const blockId = item.id.split("-dim-")[0];
                 const source = page.ocr_blocks.find((block) => block.id === blockId)?.source ?? "model";
                 return <button key={item.id} type="button" aria-pressed={selectedBlockId === blockId} onClick={() => focusBlock(blockId)} className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-2 py-2 text-left last:border-b-0 hover:bg-[#f2f4f6] ${selectedBlockId === blockId ? "bg-[#f2f4f6]" : ""}`}>
-                  <div className="min-w-0"><p className="break-words text-sm font-medium">{item.raw_text}</p><p className="mt-0.5 text-xs uppercase text-slate-500">{item.kind}{item.unit ? ` · ${item.unit}` : " · unit unknown"}</p></div>
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-medium tabular-nums">{item.value}</p>
+                    <p className="mt-0.5 truncate text-xs text-slate-600" title={item.raw_text}>
+                      <span className="capitalize">{item.kind.replace(/_/g, " ")}</span>{item.unit ? ` · ${item.unit}` : " · Unit unknown"}
+                      {item.raw_text !== item.value && ` · ${item.raw_text}`}
+                    </p>
+                  </div>
                   <span title={source === "manual" ? "Entered and verified by a reviewer" : "OCR model score"} className="text-xs tabular-nums text-slate-600">{source === "manual" ? "Manual" : `${Math.round(item.confidence * 100)}%`}</span>
                 </button>;
               })}

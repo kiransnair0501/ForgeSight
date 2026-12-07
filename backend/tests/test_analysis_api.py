@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from io import BytesIO
 from pathlib import Path
+from threading import Event
+from time import monotonic, sleep
 
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from PIL import Image
 
+from app.main import create_app
 from app.routers.analysis import get_drawing_analyzer
 
 
@@ -95,7 +99,9 @@ def test_analysis_runs_persists_and_serves_page_results(client: TestClient) -> N
     remaining_candidates = rejected.json()["pages"][0]["dimension_candidates"]
     assert [candidate["value"] for candidate in remaining_candidates] == ["R6"]
 
-    rerun = client.post(f"/api/v1/drawings/{drawing_id}/preprocessing")
+    assert client.post(f"/api/v1/drawings/{drawing_id}/analysis").status_code == 409
+    assert client.post(f"/api/v1/drawings/{drawing_id}/preprocessing").status_code == 409
+    rerun = client.post(f"/api/v1/drawings/{drawing_id}/preprocessing?replace_reviewed=true")
     assert rerun.status_code == 200
     invalidated = client.get(f"/api/v1/drawings/{drawing_id}/analysis")
     assert invalidated.status_code == 200
@@ -120,3 +126,121 @@ def test_built_frontend_is_served_from_backend(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert '<div id="root"></div>' in response.text
+
+
+DRAWINGS = "/api/v1/drawings"
+CURRENT_JOB = f"{DRAWINGS}/analysis-jobs/current"
+
+
+def _wait_for_phase(client: TestClient, phase: str) -> dict:
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        snapshot = client.get(CURRENT_JOB).json()
+        if snapshot and snapshot["phase"] == phase:
+            return snapshot
+        sleep(0.02)
+    raise AssertionError(f"Expected {phase}; last snapshot: {snapshot}")
+
+
+def _upload_png(client: TestClient) -> str:
+    response = client.post("/api/v1/uploads", files={"file": ("drawing.png", _png_bytes(), "image/png")})
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def test_background_analysis_reports_progress_and_serializes_work(test_settings) -> None:
+    entered, release = Event(), Event()
+
+    class TwoPageAnalyzer(FakeAnalyzer):
+        def analyze(self, image_path, ocr_image_path=None):
+            if image_path.name == "page_002.png":
+                entered.set()
+                assert release.wait(10)
+            return super().analyze(image_path, ocr_image_path)
+
+    app = create_app()
+    app.dependency_overrides[get_drawing_analyzer] = TwoPageAnalyzer
+    with TestClient(app) as client:
+        assert client.get(CURRENT_JOB).json() is None
+        assert client.post(f"{DRAWINGS}/missing/analysis-jobs").status_code == 404
+        raster = Image.new("RGB", (200, 150), "white")
+        with BytesIO() as source:
+            raster.save(source, format="TIFF", save_all=True, append_images=[raster], compression="tiff_deflate")
+            drawing_id = client.post(
+                "/api/v1/uploads", files={"file": ("two-pages.tiff", source.getvalue(), "image/tiff")},
+            ).json()["id"]
+        other_id = _upload_png(client)
+        path = f"{DRAWINGS}/{drawing_id}"
+        response = client.post(f"{path}/analysis-jobs")
+        assert response.status_code == 202
+        job_id = response.json()["id"]
+        try:
+            assert entered.wait(10)
+            progress = client.get(CURRENT_JOB).json()
+            assert progress["phase"] == "analyzing"
+            assert (progress["pages_completed"], progress["pages_total"]) == (1, 2)
+            assert client.post(f"{path}/analysis-jobs").json()["id"] == job_id
+            assert client.post(f"{DRAWINGS}/{other_id}/analysis-jobs").status_code == 409
+            assert client.post(f"{DRAWINGS}/{other_id}/preprocessing").status_code == 409
+            assert client.post(f"{path}/analysis").status_code == 409
+            assert client.get(f"{path}/analysis").json()["pages"] == []
+            assert client.get("/health").status_code == 200
+        finally:
+            release.set()
+
+        assert _wait_for_phase(client, "completed")["pages_completed"] == 2
+        assert client.get(f"{path}/analysis").json()["page_count"] == 2
+
+
+def test_cancel_and_failed_rerun_keep_prior_reviews(test_settings) -> None:
+    entered, release = Event(), Event()
+    app = create_app()
+    app.dependency_overrides[get_drawing_analyzer] = FakeAnalyzer
+
+    class BlockingAnalyzer(FakeAnalyzer):
+        def analyze(self, image_path, ocr_image_path=None):
+            entered.set()
+            assert release.wait(10)
+            return super().analyze(image_path, ocr_image_path)
+
+    class BrokenAnalyzer(FakeAnalyzer):
+        def analyze(self, image_path, ocr_image_path=None):
+            raise RuntimeError("inference unavailable")
+
+    with TestClient(app) as client:
+        path = f"{DRAWINGS}/{_upload_png(client)}"
+        assert client.post(f"{path}/analysis").status_code == 200
+        saved = client.patch(
+            f"{path}/analysis/pages/1/ocr/ocr-1",
+            json={"review_status": "corrected", "reviewed_text": "R8"},
+        ).json()
+
+        assert client.post(f"{path}/analysis-jobs").status_code == 202
+        assert "saved reviews" in _wait_for_phase(client, "failed")["error"]
+
+        app.dependency_overrides[get_drawing_analyzer] = BlockingAnalyzer
+        confirmed = f"{path}/analysis-jobs?replace_reviewed=true"
+        job_id = client.post(confirmed).json()["id"]
+        try:
+            assert entered.wait(10)
+            assert client.patch(
+                f"{path}/analysis/pages/1/ocr/ocr-1", json={"review_status": "rejected"},
+            ).status_code == 409
+            assert client.get(f"{path}/analysis").json() == saved
+            assert client.post(f"{DRAWINGS}/analysis-jobs/other/cancel").status_code == 404
+            stop = client.post(f"{DRAWINGS}/analysis-jobs/{job_id}/cancel")
+            assert stop.json()["cancel_requested"] is True
+        finally:
+            release.set()
+        assert _wait_for_phase(client, "cancelled")["id"] == job_id
+        assert client.get(f"{path}/analysis").json() == saved
+
+        app.dependency_overrides[get_drawing_analyzer] = BrokenAnalyzer
+        failed_job = client.post(confirmed).json()["id"]
+        assert _wait_for_phase(client, "failed")["id"] == failed_job
+        assert client.get(f"{path}/analysis").json() == saved
+
+        app.dependency_overrides[get_drawing_analyzer] = FakeAnalyzer
+        assert client.post(confirmed).status_code == 202
+        _wait_for_phase(client, "completed")
+        assert client.get(f"{path}/analysis").json()["pages"][0]["ocr_blocks"][0]["review_status"] == "pending"

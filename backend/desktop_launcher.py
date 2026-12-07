@@ -17,6 +17,7 @@ def _configure_data_directory() -> Path:
     storage_dir = data_dir / "storage"
     storage_dir.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("APP_ENV", "production")
+    os.environ.setdefault("FORGESIGHT_COMPUTE_THREADS", "2")
     os.environ.setdefault("STORAGE_ROOT", str(storage_dir))
     os.environ.setdefault("DATABASE_URL", f"sqlite:///{(data_dir / 'forgesight.db').as_posix()}")
     return data_dir
@@ -60,9 +61,12 @@ def main() -> None:
     if os.getenv("FORGESIGHT_OPEN_BROWSER", "1") != "0":
         threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
 
-    from app.main import app
+    import cv2
     import uvicorn
+    from app.core.config import desktop_compute_threads
+    from app.main import app
 
+    cv2.setNumThreads(desktop_compute_threads() or 1)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 

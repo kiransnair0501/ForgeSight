@@ -4,10 +4,10 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: "#17191c",
-        line: "#dfe3e7",
-        panel: "#f3f5f7",
-        accent: "#202326",
+        ink: "#242424",
+        line: "#d9dfe5",
+        panel: "#f5f6f8",
+        accent: "#005ca8",
         highlight: "#2459a8",
         lavender: "#dbe5f4",
         warning: "#a4510a",

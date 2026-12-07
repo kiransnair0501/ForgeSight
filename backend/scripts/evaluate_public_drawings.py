@@ -95,6 +95,12 @@ def evaluate(manifest_path: Path, selected_samples: set[str] | None = None) -> d
                     expected = sample["expected_visible_callouts"]
                     matched = [text for text in expected if normalize_callout(text) in prediction_keys]
                     missed = [text for text in expected if normalize_callout(text) not in prediction_keys]
+                    assembled_keys = {
+                        normalize_callout(candidate["value"])
+                        for candidate in page["dimension_candidates"] if candidate.get("component_ocr_ids")
+                    }
+                    recovered = [text for text in missed if normalize_callout(text) in assembled_keys]
+                    prefixes = tuple(sample.get("known_non_dimension_prefixes", ()))
                     samples.append({
                         "image": image_path.name,
                         "source_sha256": source_hash,
@@ -108,12 +114,18 @@ def evaluate(manifest_path: Path, selected_samples: set[str] | None = None) -> d
                         "geometry_primitives": len(page["geometry_primitives"]),
                         "matched": matched,
                         "missed": missed,
+                        "recovered_by_layout": recovered,
+                        "known_metadata_ocr_regions": sum(text.startswith(prefixes) for text in predictions),
+                        "known_metadata_candidates": sum(
+                            candidate["raw_text"].startswith(prefixes) for candidate in page["dimension_candidates"]
+                        ),
                     })
         finally:
             _restore_environment(previous)
 
     expected_total = sum(sample["expected_callouts"] for sample in samples)
     matched_total = sum(sample["exact_callouts_found"] for sample in samples)
+    layout_total = sum(len(sample["recovered_by_layout"]) for sample in samples)
     return {
         "dataset": manifest["dataset"],
         "source": manifest["source"],
@@ -122,6 +134,9 @@ def evaluate(manifest_path: Path, selected_samples: set[str] | None = None) -> d
         "expected_callouts": expected_total,
         "exact_callouts_found": matched_total,
         "micro_exact_recall": round(matched_total / expected_total, 4) if expected_total else 0,
+        "additional_callouts_recovered_by_layout": layout_total,
+        "ocr_or_layout_exact_callouts_found": matched_total + layout_total,
+        "ocr_or_layout_exact_recall": round((matched_total + layout_total) / expected_total, 4) if expected_total else 0,
         "samples": samples,
     }
 
@@ -131,7 +146,7 @@ def main() -> None:
         description="Run the upload, preprocessing, OCR, and geometry pipeline on the public drawing set."
     )
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
-    parser.add_argument("--output", type=Path, default=ROOT / "reports/public-mechvqa-accuracy.json")
+    parser.add_argument("--output", type=Path, default=ROOT / "artifacts/benchmarks/public-mechvqa-current.json")
     parser.add_argument("--sample", action="append", help="Run only this fixture filename; may be repeated")
     args = parser.parse_args()
     report = evaluate(args.manifest.resolve(), set(args.sample) if args.sample else None)

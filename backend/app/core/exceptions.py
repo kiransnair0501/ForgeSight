@@ -20,3 +20,8 @@ class DrawingNotFoundError(LookupError):
 
 class PreprocessingError(RuntimeError):
     """Raised when image preprocessing cannot be completed."""
+
+
+class ReviewedAnalysisError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("This drawing has saved reviews. Confirm replacement before running again.")

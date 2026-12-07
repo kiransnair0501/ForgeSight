@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.api.drawing_work import reserve_drawing_work
 from app.core.config import Settings, get_settings
-from app.core.exceptions import DrawingNotFoundError, PreprocessingError
+from app.core.exceptions import DrawingNotFoundError, PreprocessingError, ReviewedAnalysisError
 from app.database.session import get_db
 from app.models.preprocessing import DrawingPreprocessingArtifact
+from app.repositories.analysis_repository import AnalysisRepository
 from app.repositories.drawing_repository import DrawingRepository
 from app.repositories.preprocessing_repository import PreprocessingRepository
 from app.schemas.preprocessing import PreprocessingArtifactRead, PreprocessingRunResponse
@@ -65,12 +67,17 @@ def _response(
     )
 
 
-@router.post("/{drawing_id}/preprocessing", response_model=PreprocessingRunResponse)
+@router.post(
+    "/{drawing_id}/preprocessing", response_model=PreprocessingRunResponse, dependencies=[Depends(reserve_drawing_work)]
+)
 def preprocess_drawing(
     drawing_id: str,
+    replace_reviewed: bool = False,
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> PreprocessingRunResponse:
+    if not replace_reviewed and AnalysisRepository(db).has_review(drawing_id):
+        raise HTTPException(status_code=409, detail=str(ReviewedAnalysisError()))
     try:
         artifacts = _service(settings, db).preprocess(drawing_id)
     except DrawingNotFoundError as exc:

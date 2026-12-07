@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pytest
 
 import app.services.drawing_analyzer as drawing_analyzer
 from app.services.drawing_analyzer import (
@@ -11,6 +12,7 @@ from app.services.drawing_analyzer import (
     _dimension_candidates,
     _geometry_primitives,
     _ocr_regions,
+    _reread_bare_fits,
 )
 
 
@@ -49,6 +51,78 @@ def test_geometry_detects_linework_and_holes_without_scale_inference() -> None:
     assert any(primitive["kind"] == "line" for primitive in primitives)
     assert any(primitive["kind"] == "circle" for primitive in primitives)
     assert all(primitive["confidence"] <= 1 for primitive in primitives)
+
+
+def test_dimension_candidates_preserve_complete_dimension_values() -> None:
+    values = ["36+0.020/0", "⌀75H7", "Ø8j7", "2×Φ4", "R1/8", "10x90°", "M8-6H",
+              "dk max=0.938", "0.478~0.52", '1 1/2"', "□12 H10", "60 inch", "(115)"]
+    candidates = _dimension_candidates([_block(value, index) for index, value in enumerate(values)])
+
+    assert [(item["kind"], item["value"]) for item in candidates] == [
+        ("linear", "36+0.020/0"), ("diameter", "Ø75H7"), ("diameter", "Ø8j7"),
+        ("hole_callout", "2xØ4"), ("radius", "R1/8"), ("angle", "10x90°"),
+        ("thread", "M8-6H"), ("linear", "dk max=0.938"), ("linear", "0.478~0.52"),
+        ("linear", '1 1/2"'), ("square", "□12 H10"), ("linear", "60 inch"),
+        ("numeric_callout", "(115)"),
+    ]
+
+
+def test_dimension_candidates_do_not_mine_numbers_from_metadata() -> None:
+    values = ["ANSI B18.1.2-1972", "ASME/ANSI B18.1", "Sheet 1 of 4", "Rev R5",
+              "Drawing ID 280-123", "2024-11-18", "Allowed range 20 to 30", "B14", "4.5.1"]
+    assert _dimension_candidates([_block(value, index) for index, value in enumerate(values)]) == []
+
+
+def test_ocr_deduplication_does_not_confuse_hole_and_shaft_fit_case() -> None:
+    observations = [_block("Ø75H7"), _block("φ75h7", 2)]
+
+    assert [block["text"] for block in _deduplicate_ocr_observations(observations)] == ["Ø75H7", "φ75h7"]
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_stacked_tolerance_requires_all_three_positioned_fragments(vertical) -> None:
+    def positioned(text, index, bounds):
+        x1, y1, x2, y2 = bounds
+        points = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+        return {**_block(text, index), "polygon": [[y, 160 - x] if vertical else [x, y] for x, y in points]}
+
+    nominal = positioned("36", 1, (15, 22, 58, 62))
+    upper = positioned("+0.020", 2, (52, 10, 142, 45))
+    lower = positioned("0", 3, (57, 36, 85, 64))
+    found = _dimension_candidates([nominal, upper, lower])
+    assert [(item["value"], item.get("component_ocr_ids")) for item in found] == [
+        ("36+0.020/0", ["ocr-1", "ocr-2", "ocr-3"]),
+    ]
+    assert all(item["value"] != "36+0.020/0" for item in _dimension_candidates([nominal, upper]))
+    assert all(item["value"] != "36+0.020/0" for item in _dimension_candidates([
+        nominal, upper, positioned("0", 3, (116, 36, 144, 64)),
+    ]))
+    assert all(not item.get("component_ocr_ids") for item in _dimension_candidates([
+        nominal, upper, lower, {**nominal, "id": "ocr-4", "text": "38"},
+    ]))
+
+
+@pytest.mark.parametrize("second,expected", [("ø75H7", True), ("ø75h7", False), ("75H7", False)])
+def test_fit_reread_requires_agreement_and_does_not_overwrite_baseline(second, expected) -> None:
+    class FakeEngine:
+        responses = iter(["φ75H7", second])
+        reset = False
+
+        def __call__(self, _image, *, use_det, use_cls):
+            assert not use_det and not use_cls
+            return SimpleNamespace(txts=[next(self.responses)], scores=[0.91])
+
+        def update_params(self, *, use_det, use_cls):
+            self.reset = use_det and use_cls
+
+    engine = FakeEngine()
+    original = _block("75H7")
+    output = _reread_bare_fits(engine, np.full((80, 100), 255, np.uint8), [original])
+    assert bool(output) == expected
+    if expected:
+        assert output[0]["text"] == "φ75H7"
+    assert original["text"] == "75H7"
+    assert engine.reset
 
 
 def test_ocr_deduplication_preserves_conflicting_overlapping_readings() -> None:

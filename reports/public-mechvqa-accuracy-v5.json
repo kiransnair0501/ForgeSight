@@ -1,0 +1,256 @@
+{
+  "dataset": "MechVQA validation split",
+  "source": "https://huggingface.co/datasets/XiaofengAlg/MechVQA",
+  "label_scope": "Manual transcription from each source raster. Labels are a curated subset of critical visible dimension callouts, not exhaustive OCR-box annotations.",
+  "images": 7,
+  "expected_callouts": 89,
+  "exact_callouts_found": 82,
+  "micro_exact_recall": 0.9213,
+  "additional_callouts_recovered_by_layout": 2,
+  "ocr_or_layout_exact_callouts_found": 84,
+  "ocr_or_layout_exact_recall": 0.9438,
+  "samples": [
+    {
+      "image": "mechvqa_val_20ce525c.png",
+      "source_sha256": "20ce525c889b9b8778abcac2928c13571c7daa70cd4a8340cfc3f57236303ade",
+      "pipeline_version": "rapidocr-3.10-clahe-binary-opencv-primitives-v5",
+      "dimensions_px": [
+        3200,
+        2223
+      ],
+      "expected_callouts": 11,
+      "exact_callouts_found": 9,
+      "exact_recall": 0.8182,
+      "ocr_regions": 422,
+      "dimension_candidates": 186,
+      "geometry_primitives": 350,
+      "matched": [
+        "Ø17J7",
+        "Ø8j7",
+        "Ø10m6",
+        "Ø22J7",
+        "97",
+        "83",
+        "58",
+        "72",
+        "40"
+      ],
+      "missed": [
+        "36+0.020/0",
+        "26+0.020/0"
+      ],
+      "recovered_by_layout": [
+        "36+0.020/0",
+        "26+0.020/0"
+      ],
+      "known_metadata_ocr_regions": 0,
+      "known_metadata_candidates": 0
+    },
+    {
+      "image": "mechvqa_val_2688d234.jpg",
+      "source_sha256": "2688d2345c372d6ba4aba759c5bfc17edcce783bb6bfcf759db223e967f292a6",
+      "pipeline_version": "rapidocr-3.10-clahe-binary-opencv-primitives-v5",
+      "dimensions_px": [
+        3200,
+        1774
+      ],
+      "expected_callouts": 11,
+      "exact_callouts_found": 11,
+      "exact_recall": 1.0,
+      "ocr_regions": 158,
+      "dimension_candidates": 86,
+      "geometry_primitives": 319,
+      "matched": [
+        "d₁ H7",
+        "s H11",
+        "80",
+        "100",
+        "125",
+        "160",
+        "B14",
+        "V14",
+        "35",
+        "39",
+        "52.5"
+      ],
+      "missed": [],
+      "recovered_by_layout": [],
+      "known_metadata_ocr_regions": 0,
+      "known_metadata_candidates": 0
+    },
+    {
+      "image": "mechvqa_val_2a93729e.png",
+      "source_sha256": "2a93729eb62e403e0017e2f7a7affd43ab31fd144ab5dd7ba31d975f5d43f371",
+      "pipeline_version": "rapidocr-3.10-clahe-binary-opencv-primitives-v5",
+      "dimensions_px": [
+        3200,
+        2421
+      ],
+      "expected_callouts": 12,
+      "exact_callouts_found": 12,
+      "exact_recall": 1.0,
+      "ocr_regions": 89,
+      "dimension_candidates": 26,
+      "geometry_primitives": 350,
+      "matched": [
+        "dk max=0.938",
+        "dk min=0.844",
+        "d max=0.52",
+        "d min=0.478",
+        "k max=0.406",
+        "k min=0.375",
+        "L max=0.28",
+        "L min=0.22",
+        "0.478~0.52",
+        "0.844~0.938",
+        "0.22~0.28",
+        "0.375~0.406"
+      ],
+      "missed": [],
+      "recovered_by_layout": [],
+      "known_metadata_ocr_regions": 7,
+      "known_metadata_candidates": 0
+    },
+    {
+      "image": "mechvqa_val_4fbc8cfb.png",
+      "source_sha256": "4fbc8cfbbc066d8deb42f7aaebf264854b0cddc13d3ba755245500049ac723ef",
+      "pipeline_version": "rapidocr-3.10-clahe-binary-opencv-primitives-v5",
+      "dimensions_px": [
+        2096,
+        3200
+      ],
+      "expected_callouts": 19,
+      "exact_callouts_found": 15,
+      "exact_recall": 0.7895,
+      "ocr_regions": 203,
+      "dimension_candidates": 80,
+      "geometry_primitives": 350,
+      "matched": [
+        "Ø80",
+        "□12 H10",
+        "24",
+        "30",
+        "60°",
+        "11.5",
+        "38",
+        "148",
+        "25",
+        "R25",
+        "R17",
+        "R13",
+        "R5",
+        "R7.5",
+        "R8"
+      ],
+      "missed": [
+        "Ø70",
+        "Ø30",
+        "Ø16.5",
+        "Ø12.5"
+      ],
+      "recovered_by_layout": [],
+      "known_metadata_ocr_regions": 0,
+      "known_metadata_candidates": 0
+    },
+    {
+      "image": "mechvqa_val_876e552a.jpg",
+      "source_sha256": "876e552a6b077c8d6bbebee311a4c7d44bdbdc19abe3a59f8f5ad18c355f50d9",
+      "pipeline_version": "rapidocr-3.10-clahe-binary-opencv-primitives-v5",
+      "dimensions_px": [
+        3159,
+        2544
+      ],
+      "expected_callouts": 12,
+      "exact_callouts_found": 12,
+      "exact_recall": 1.0,
+      "ocr_regions": 114,
+      "dimension_candidates": 88,
+      "geometry_primitives": 350,
+      "matched": [
+        "M6x1",
+        "M8x1",
+        "M10x1",
+        "M12x1.5",
+        "M14x1.5",
+        "M16x1.5",
+        "M20x1.5",
+        "M24x1.5",
+        "M30x1.5",
+        "M42x1.5",
+        "R1/8",
+        "R1/4"
+      ],
+      "missed": [],
+      "recovered_by_layout": [],
+      "known_metadata_ocr_regions": 0,
+      "known_metadata_candidates": 0
+    },
+    {
+      "image": "mechvqa_val_e6bc9f27.png",
+      "source_sha256": "e6bc9f27bc021bc6eb77564c8ecb7395fe34d6696c59f9d498fb6a410f42f079",
+      "pipeline_version": "rapidocr-3.10-clahe-binary-opencv-primitives-v5",
+      "dimensions_px": [
+        3200,
+        2223
+      ],
+      "expected_callouts": 18,
+      "exact_callouts_found": 17,
+      "exact_recall": 0.9444,
+      "ocr_regions": 286,
+      "dimension_candidates": 143,
+      "geometry_primitives": 350,
+      "matched": [
+        "275±0.1",
+        "85±0.07",
+        "64±0.12",
+        "Ø46H7",
+        "Ø64",
+        "Ø75H7",
+        "Ø90",
+        "Ø15H9",
+        "2xØ5",
+        "10x90°",
+        "90°",
+        "30°",
+        "45",
+        "40",
+        "38",
+        "32",
+        "24"
+      ],
+      "missed": [
+        "2xØ4"
+      ],
+      "recovered_by_layout": [],
+      "known_metadata_ocr_regions": 0,
+      "known_metadata_candidates": 0
+    },
+    {
+      "image": "mechvqa_val_f100337a.png",
+      "source_sha256": "f100337a062fe2e88ee4270828d40091436a470e06a8d11a3759f5cf17a73804",
+      "pipeline_version": "rapidocr-3.10-clahe-binary-opencv-primitives-v5",
+      "dimensions_px": [
+        2263,
+        3200
+      ],
+      "expected_callouts": 6,
+      "exact_callouts_found": 6,
+      "exact_recall": 1.0,
+      "ocr_regions": 36,
+      "dimension_candidates": 35,
+      "geometry_primitives": 259,
+      "matched": [
+        "15",
+        "10",
+        "45",
+        "30",
+        "20",
+        "50"
+      ],
+      "missed": [],
+      "recovered_by_layout": [],
+      "known_metadata_ocr_regions": 0,
+      "known_metadata_candidates": 0
+    }
+  ]
+}

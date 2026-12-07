@@ -1,4 +1,5 @@
 import type {
+  AnalysisJob,
   Drawing,
   DrawingListResponse,
   DrawingAnalysis,
@@ -74,15 +75,27 @@ export async function preprocessDrawing(drawingId: string): Promise<Preprocessin
   return (await response.json()) as PreprocessingRunResponse;
 }
 
-export async function analyzeDrawing(drawingId: string): Promise<DrawingAnalysis> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/drawings/${drawingId}/analysis`, {
-    method: "POST"
-  });
+async function analysisJobRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/drawings/${path}`, init);
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: string } | null;
-    throw new Error(body?.detail ?? "Could not analyze drawing.");
+    throw new Error(body?.detail ?? "Could not update analysis status.");
   }
-  return (await response.json()) as DrawingAnalysis;
+  return (await response.json()) as T;
+}
+
+export function getAnalysisJob(signal: AbortSignal): Promise<AnalysisJob | null> {
+  return analysisJobRequest("analysis-jobs/current", { signal });
+}
+
+export function startAnalysisJob(input: { drawingId: string; replaceReviewed: boolean }): Promise<AnalysisJob> {
+  return analysisJobRequest(`${input.drawingId}/analysis-jobs?replace_reviewed=${input.replaceReviewed}`, {
+    method: "POST"
+  });
+}
+
+export function stopAnalysisJob(jobId: string): Promise<AnalysisJob> {
+  return analysisJobRequest(`analysis-jobs/${jobId}/cancel`, { method: "POST" });
 }
 
 export async function getDrawingAnalysis(drawingId: string): Promise<DrawingAnalysis> {

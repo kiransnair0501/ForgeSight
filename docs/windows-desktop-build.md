@@ -22,7 +22,7 @@ The executable depends on the neighboring files in that folder. Move or distribu
 
 Launch `ForgeSight.exe`. Keep its console window open while using the browser workspace; `Ctrl+C` stops the local service. Drawings and the SQLite database are stored under `%LOCALAPPDATA%\ForgeSight` by default. Set `FORGESIGHT_DATA_DIR` before launch to use a different writable folder.
 
-The Windows build includes RapidOCR's default ONNX model weights, so its first analysis can run offline. Uploads, processed pages, and saved OCR review data remain local to the configured ForgeSight data directory.
+The Windows build includes RapidOCR's default ONNX model weights, so its first analysis can run offline. Uploads, processed pages, and saved OCR review data remain local to the configured ForgeSight data directory. One analysis runs at a time. The toolbar reports page progress and lets you stop after the current page-sized step. To adjust the default two-thread cap for per-operation OpenCV and ONNX CPU work, set `FORGESIGHT_COMPUTE_THREADS` before launch.
 
 ## Scope
 

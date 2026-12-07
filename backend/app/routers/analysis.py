@@ -6,20 +6,21 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.drawing_work import get_analysis_jobs, reserve_drawing_review, reserve_drawing_work
 from app.core.config import Settings, get_settings
-from app.core.exceptions import DrawingNotFoundError, PreprocessingError
-from app.database.session import get_db
+from app.core.exceptions import DrawingNotFoundError, PreprocessingError, ReviewedAnalysisError
+from app.database.session import get_db, get_session_factory
 from app.models.analysis import DrawingAnalysisResult
 from app.repositories.analysis_repository import AnalysisRepository
 from app.repositories.drawing_repository import DrawingRepository
 from app.repositories.preprocessing_repository import PreprocessingRepository
-from app.schemas.analysis import AnalysisPageRead, DrawingAnalysisRead, ManualOCRBlockCreate, OCRReviewUpdate
+from app.schemas.analysis import AnalysisJobRead, AnalysisPageRead, DrawingAnalysisRead, ManualOCRBlockCreate, OCRReviewUpdate
+from app.services.analysis_jobs import AnalysisJobs, DrawingWorkBusy, Progress
 from app.services.analysis_service import DrawingAnalysisService
-from app.services.drawing_analyzer import DrawingAnalyzer
+from app.services.drawing_analyzer import DrawingAnalyzer, _dimension_candidates
 from app.services.image_preprocessor import EngineeringDrawingPreprocessor
 from app.services.page_loader import DrawingPageLoader
 from app.services.preprocessing_service import DrawingPreprocessingService
-from app.services.drawing_analyzer import _dimension_candidates
 
 
 router = APIRouter(prefix="/drawings", tags=["analysis"])
@@ -59,17 +60,59 @@ def _response(
     )
 
 
-@router.post("/{drawing_id}/analysis", response_model=DrawingAnalysisRead)
+@router.post("/{drawing_id}/analysis-jobs", response_model=AnalysisJobRead, status_code=202)
+def start_analysis_job(
+    drawing_id: str,
+    replace_reviewed: bool = False,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
+    jobs: AnalysisJobs = Depends(get_analysis_jobs),
+    analyzer: DrawingAnalyzer = Depends(get_drawing_analyzer),
+) -> AnalysisJobRead:
+    drawing = DrawingRepository(db).get(drawing_id)
+    if drawing is None:
+        raise HTTPException(status_code=404, detail="Drawing not found.")
+    session_factory = get_session_factory()
+
+    def run(progress: Progress) -> None:
+        with session_factory() as worker_db:
+            _service(settings, worker_db, analyzer).analyze(
+                drawing_id, progress=progress, replace_reviewed=replace_reviewed,
+            )
+
+    try:
+        return jobs.start(drawing_id, drawing.original_filename, run)
+    except DrawingWorkBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/analysis-jobs/current", response_model=AnalysisJobRead | None)
+def current_analysis_job(jobs: AnalysisJobs = Depends(get_analysis_jobs)) -> AnalysisJobRead | None:
+    return jobs.current()
+
+
+@router.post("/analysis-jobs/{job_id}/cancel", response_model=AnalysisJobRead)
+def cancel_analysis_job(job_id: str, jobs: AnalysisJobs = Depends(get_analysis_jobs)) -> AnalysisJobRead:
+    job = jobs.cancel(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Analysis job not found.")
+    return job
+
+
+@router.post("/{drawing_id}/analysis", response_model=DrawingAnalysisRead, dependencies=[Depends(reserve_drawing_work)])
 def analyze_drawing(
     drawing_id: str,
+    replace_reviewed: bool = False,
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
     analyzer: DrawingAnalyzer = Depends(get_drawing_analyzer),
 ) -> DrawingAnalysisRead:
     try:
-        results = _service(settings, db, analyzer).analyze(drawing_id)
+        results = _service(settings, db, analyzer).analyze(drawing_id, replace_reviewed=replace_reviewed)
     except DrawingNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ReviewedAnalysisError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (PreprocessingError, ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return _response(drawing_id, results, settings.api_prefix)
@@ -92,6 +135,7 @@ def get_analysis(
 @router.patch(
     "/{drawing_id}/analysis/pages/{page_number}/ocr/{block_id}",
     response_model=DrawingAnalysisRead,
+    dependencies=[Depends(reserve_drawing_review)],
 )
 def review_ocr_block(
     drawing_id: str,
@@ -128,6 +172,7 @@ def review_ocr_block(
 @router.post(
     "/{drawing_id}/analysis/pages/{page_number}/ocr",
     response_model=DrawingAnalysisRead,
+    dependencies=[Depends(reserve_drawing_review)],
 )
 def add_manual_ocr_block(
     drawing_id: str,

@@ -21,6 +21,7 @@ def test_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
     monkeypatch.setenv("UPLOAD_STORAGE_ROOT", str(tmp_path / "uploads"))
     monkeypatch.setenv("THUMBNAIL_STORAGE_ROOT", str(tmp_path / "thumbnails"))
+    monkeypatch.setenv("PROCESSED_STORAGE_ROOT", str(tmp_path / "processed"))
     monkeypatch.setenv("MAX_UPLOAD_MB", "1")
     get_settings.cache_clear()
     reset_database_state()

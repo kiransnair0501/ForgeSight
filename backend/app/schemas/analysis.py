@@ -50,6 +50,7 @@ class DimensionCandidateRead(BaseModel):
     unit: str | None = None
     confidence: float = Field(ge=0, le=1)
     polygon: list[list[float]]
+    component_ocr_ids: list[str] | None = None
 
 
 class GeometryPrimitiveRead(BaseModel):
@@ -78,3 +79,17 @@ class DrawingAnalysisRead(BaseModel):
     drawing_id: str
     page_count: int = Field(ge=0)
     pages: list[AnalysisPageRead]
+
+
+AnalysisJobPhase = Literal["preparing", "analyzing", "saving", "completed", "cancelled", "failed"]
+
+
+class AnalysisJobRead(BaseModel):
+    id: str
+    drawing_id: str
+    filename: str
+    phase: AnalysisJobPhase
+    pages_completed: int = 0
+    pages_total: int | None = None
+    cancel_requested: bool = False
+    error: str | None = None

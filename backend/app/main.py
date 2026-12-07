@@ -13,6 +13,7 @@ from app.database.session import init_db
 from app.routers.analysis import router as analysis_router
 from app.routers.preprocessing import router as preprocessing_router
 from app.routers.uploads import router as uploads_router
+from app.services.analysis_jobs import AnalysisJobs
 
 
 def _frontend_dist() -> Path:
@@ -24,9 +25,13 @@ def _frontend_dist() -> Path:
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(app: FastAPI):
     init_db()
-    yield
+    app.state.analysis_jobs = AnalysisJobs()
+    try:
+        yield
+    finally:
+        app.state.analysis_jobs.close()
 
 
 def create_app() -> FastAPI:
